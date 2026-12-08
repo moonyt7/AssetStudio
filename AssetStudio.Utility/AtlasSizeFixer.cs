@@ -124,9 +124,28 @@ namespace AssetStudio
                     continue;
                 }
 
-                // content sniffing: a Spine atlas always carries a page `size:` line and region rects
-                if (IndexOfLine(text, "size:") < 0 || IndexOfLine(text, "bounds:") < 0)
+                // content sniffing: a Spine atlas always carries `size:` lines, plus either
+                // modern `bounds:` rects or legacy `xy:` (Spine <= 3.6) rects.
+                var hasSize = IndexOfLine(text, "size:") >= 0;
+                var hasBounds = IndexOfLine(text, "bounds:") >= 0;
+                var hasXy = IndexOfLine(text, "xy:") >= 0;
+                if (!hasSize || (!hasBounds && !hasXy))
+                {
+                    // a file that claims to be an atlas but does not parse has to be reported,
+                    // otherwise the GUI only says "no atlas found" and looks broken
+                    if (LooksLikeAtlasName(atlas))
+                    {
+                        var unknown = new AtlasFixResult
+                        {
+                            AtlasPath = atlas,
+                            Action = AtlasFixAction.Skipped,
+                            Message = "not a recognisable Spine atlas (needs 'size:' plus 'bounds:' or 'xy:')",
+                        };
+                        results.Add(unknown);
+                        log?.Invoke("atlas fix: " + unknown);
+                    }
                     continue;
+                }
 
                 var result = FixFile(atlas, root, options, log);
                 results.Add(result);
@@ -426,7 +445,9 @@ namespace AssetStudio
                         hasLegacyRect = true;
                         break;
                     case "rotate":
-                        rotated = value == "90" || value == "270";
+                        // modern atlases write degrees, legacy ones write `true` (= 90 degrees)
+                        rotated = value == "90" || value == "270" ||
+                                  value.Equals("true", StringComparison.OrdinalIgnoreCase);
                         break;
                 }
             }
@@ -448,6 +469,12 @@ namespace AssetStudio
             var ext = Path.GetExtension(name);
             if (string.IsNullOrEmpty(ext)) return false;
             return ImageExtensions.Contains(ext.ToLowerInvariant());
+        }
+
+        /// <summary>*.atlas, or AssetStudio's restored names such as *.atlas.prefab / *.atlas.txt.</summary>
+        private static bool LooksLikeAtlasName(string path)
+        {
+            return Path.GetFileName(path).IndexOf(".atlas", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>
@@ -481,8 +508,9 @@ namespace AssetStudio
         }
 
         /// <summary>
-        /// max(x + w, y + h) over all regions, with w/h swapped for rotate:90/270 regions
-        /// (their `bounds:` rect is written in the un-rotated orientation).
+        /// max(x + w, y + h) over all regions, with w/h swapped for rotated regions
+        /// (both formats store the rect in the un-rotated orientation: `bounds:` degrees 90/270,
+        /// legacy `rotate: true`).
         /// </summary>
         private static bool FootprintFits(List<Block> regions, int pageW, int pageH)
         {
@@ -578,10 +606,16 @@ namespace AssetStudio
             return colon <= 0 ? null : line.Substring(colon + 1).Trim();
         }
 
+        /// <summary>Keeps the original spacing after the colon (`size: 1,2` vs `size:1,2`).</summary>
         private static string SetKey(string line, string value)
         {
             var colon = line.IndexOf(':');
-            return line.Substring(0, colon + 1) + value;
+            var valueStart = colon + 1;
+            while (valueStart < line.Length && (line[valueStart] == ' ' || line[valueStart] == '\t'))
+            {
+                valueStart++;
+            }
+            return line.Substring(0, valueStart) + value;
         }
 
         private static int IndexOfLine(string text, string key)
