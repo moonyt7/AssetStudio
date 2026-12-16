@@ -571,16 +571,17 @@ namespace AssetStudio.GUI
                 }
                 var copyIndex = new int[toExportCount];
                 var copyFolder = new string[toExportCount];
-                if (Properties.Settings.Default.allowDuplicates)
                 {
                     var typeStrings = new List<string>(toExportCount);
                     var names = new List<string>(toExportCount);
+                    var objects = new List<AssetStudio.Object>(toExportCount);
                     for (var idx = 0; idx < toExportCount; idx++)
                     {
                         typeStrings.Add(toExportAssets[idx].TypeString);
                         names.Add(toExportAssets[idx].Text);
+                        objects.Add(toExportAssets[idx].Asset);
                     }
-                    var plan = DuplicateExportPlan.Build(exportDirs, typeStrings, names);
+                    var plan = DuplicateExportPlan.Build(exportDirs, typeStrings, names, objects);
                     copyIndex = plan.CopyIndex;
                     copyFolder = plan.Folder;
                 }
@@ -588,9 +589,29 @@ namespace AssetStudio.GUI
                 for (var idx = 0; idx < toExportCount; idx++)
                 {
                     var asset = toExportAssets[idx];
-                    var exportPath = copyIndex[idx] > 0
-                        ? Path.Combine(savePath, copyFolder[idx] ?? "_", "_" + copyIndex[idx])
-                        : exportDirs[idx];
+                    string exportPath;
+                    if (copyIndex[idx] > 0)
+                    {
+                        if (Properties.Settings.Default.allowDuplicates)
+                        {
+                            exportPath = Path.Combine(savePath, copyFolder[idx] ?? "_", "_" + copyIndex[idx]);
+                        }
+                        else if (copyIndex[idx] == 1)
+                        {
+                            // Without "Allow duplicates" only the first complete model goes to
+                            // the normal folder; the other copies of the same model are skipped.
+                            exportPath = exportDirs[idx];
+                        }
+                        else
+                        {
+                            Progress.Report(++i, toExportCount);
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        exportPath = exportDirs[idx];
+                    }
                     exportPath += Path.DirectorySeparatorChar;
                     StatusStripUpdate($"[{exportedCount}/{toExportCount}] Exporting {asset.TypeString}: {asset.Text}");
                     try

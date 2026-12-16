@@ -399,16 +399,17 @@ namespace AssetStudio.CLI
             }
             var copyIndex = new int[toExportCount];
             var copyFolder = new string[toExportCount];
-            if (Properties.Settings.Default.allowDuplicates)
             {
                 var typeStrings = new List<string>(toExportCount);
                 var names = new List<string>(toExportCount);
+                var objects = new List<AssetStudio.Object>(toExportCount);
                 for (var idx = 0; idx < toExportCount; idx++)
                 {
                     typeStrings.Add(toExportAssets[idx].TypeString);
                     names.Add(toExportAssets[idx].Text);
+                    objects.Add(toExportAssets[idx].Asset);
                 }
-                var plan = DuplicateExportPlan.Build(exportDirs, typeStrings, names);
+                var plan = DuplicateExportPlan.Build(exportDirs, typeStrings, names, objects);
                 copyIndex = plan.CopyIndex;
                 copyFolder = plan.Folder;
             }
@@ -416,9 +417,28 @@ namespace AssetStudio.CLI
             for (var assetIndex = 0; assetIndex < toExportCount; assetIndex++)
             {
                 var asset = toExportAssets[assetIndex];
-                var exportPath = copyIndex[assetIndex] > 0
-                    ? Path.Combine(savePath, copyFolder[assetIndex] ?? "_", "_" + copyIndex[assetIndex])
-                    : exportDirs[assetIndex];
+                string exportPath;
+                if (copyIndex[assetIndex] > 0)
+                {
+                    if (Properties.Settings.Default.allowDuplicates)
+                    {
+                        exportPath = Path.Combine(savePath, copyFolder[assetIndex] ?? "_", "_" + copyIndex[assetIndex]);
+                    }
+                    else if (copyIndex[assetIndex] == 1)
+                    {
+                        // Without "Allow duplicates" only the first complete model goes to the
+                        // normal folder; the other copies of the same model are skipped.
+                        exportPath = exportDirs[assetIndex];
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    exportPath = exportDirs[assetIndex];
+                }
                 exportPath += Path.DirectorySeparatorChar;
                 Logger.Info($"[{exportedCount}/{toExportCount}] Exporting {asset.TypeString}: {asset.Text}");
                 try
