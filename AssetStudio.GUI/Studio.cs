@@ -527,6 +527,29 @@ namespace AssetStudio.GUI
             return typeMap;
         }
 
+        private static string GetAssetExportDir(string savePath, AssetItem asset)
+        {
+            switch ((AssetGroupOption)Properties.Settings.Default.assetGroupOption)
+            {
+                case AssetGroupOption.ByType: //type name
+                    return Path.Combine(savePath, asset.TypeString);
+                case AssetGroupOption.ByContainer: //container path
+                    if (!string.IsNullOrEmpty(asset.Container))
+                    {
+                        return Path.HasExtension(asset.Container) ? Path.Combine(savePath, Path.GetDirectoryName(asset.Container)) : Path.Combine(savePath, asset.Container);
+                    }
+                    return savePath;
+                case AssetGroupOption.BySource: //source file
+                    if (string.IsNullOrEmpty(asset.SourceFile.originalPath))
+                    {
+                        return Path.Combine(savePath, asset.SourceFile.fileName + "_export");
+                    }
+                    return Path.Combine(savePath, Path.GetFileName(asset.SourceFile.originalPath) + "_export", asset.SourceFile.fileName);
+                default:
+                    return savePath;
+            }
+        }
+
         public static Task ExportAssets(string savePath, List<AssetItem> toExportAssets, ExportType exportType, bool openAfterExport)
         {
             return Task.Run(() =>
@@ -537,38 +560,37 @@ namespace AssetStudio.GUI
                 int exportedCount = 0;
                 int i = 0;
                 Progress.Reset();
+
+                // Same type + same name in the same export folder => collision. When
+                // "Allow duplicates" is on, put each copy in its own `_1`, `_2`, ... folder
+                // (original file names, no " (n)" suffix) so the files keep matching each other.
+                var exportDirs = new List<string>(toExportCount);
                 foreach (var asset in toExportAssets)
                 {
-                    string exportPath;
-                    switch ((AssetGroupOption)Properties.Settings.Default.assetGroupOption)
+                    exportDirs.Add(GetAssetExportDir(savePath, asset));
+                }
+                var copyIndex = new int[toExportCount];
+                var copyFolder = new string[toExportCount];
+                if (Properties.Settings.Default.allowDuplicates)
+                {
+                    var typeStrings = new List<string>(toExportCount);
+                    var names = new List<string>(toExportCount);
+                    for (var idx = 0; idx < toExportCount; idx++)
                     {
-                        case AssetGroupOption.ByType: //type name
-                            exportPath = Path.Combine(savePath, asset.TypeString);
-                            break;
-                        case AssetGroupOption.ByContainer: //container path
-                            if (!string.IsNullOrEmpty(asset.Container))
-                            {
-                                exportPath = Path.HasExtension(asset.Container) ? Path.Combine(savePath, Path.GetDirectoryName(asset.Container)) : Path.Combine(savePath, asset.Container);
-                            }
-                            else
-                            {
-                                exportPath = savePath;
-                            }
-                            break;
-                        case AssetGroupOption.BySource: //source file
-                            if (string.IsNullOrEmpty(asset.SourceFile.originalPath))
-                            {
-                                exportPath = Path.Combine(savePath, asset.SourceFile.fileName + "_export");
-                            }
-                            else
-                            {
-                                exportPath = Path.Combine(savePath, Path.GetFileName(asset.SourceFile.originalPath) + "_export", asset.SourceFile.fileName);
-                            }
-                            break;
-                        default:
-                            exportPath = savePath;
-                            break;
+                        typeStrings.Add(toExportAssets[idx].TypeString);
+                        names.Add(toExportAssets[idx].Text);
                     }
+                    var plan = DuplicateExportPlan.Build(exportDirs, typeStrings, names);
+                    copyIndex = plan.CopyIndex;
+                    copyFolder = plan.Folder;
+                }
+
+                for (var idx = 0; idx < toExportCount; idx++)
+                {
+                    var asset = toExportAssets[idx];
+                    var exportPath = copyIndex[idx] > 0
+                        ? Path.Combine(savePath, copyFolder[idx] ?? "_", "_" + copyIndex[idx])
+                        : exportDirs[idx];
                     exportPath += Path.DirectorySeparatorChar;
                     StatusStripUpdate($"[{exportedCount}/{toExportCount}] Exporting {asset.TypeString}: {asset.Text}");
                     try

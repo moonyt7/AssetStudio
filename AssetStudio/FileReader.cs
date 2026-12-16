@@ -19,6 +19,13 @@ namespace AssetStudio
         private static readonly byte[] blbMagic = { 0x42, 0x6C, 0x62, 0x02 };
         private static readonly byte[] narakaMagic = { 0x15, 0x1E, 0x1C, 0x0D, 0x0D, 0x23, 0x21 };
         private static readonly byte[] gunfireMagic = { 0x7C, 0x6D, 0x79, 0x72, 0x27, 0x7A, 0x73, 0x78, 0x3F };
+        private static readonly byte[][] bundleSignaturesMagic =
+        {
+            System.Text.Encoding.ASCII.GetBytes("UnityFS\0"),
+            System.Text.Encoding.ASCII.GetBytes("UnityWeb\0"),
+            System.Text.Encoding.ASCII.GetBytes("UnityRaw\0"),
+            System.Text.Encoding.ASCII.GetBytes("UnityArchive\0"),
+        };
 
 
         public FileReader(string path) : this(path, File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { }
@@ -33,6 +40,17 @@ namespace AssetStudio
 
         private FileType CheckFileType()
         {
+            // Some .ab containers (e.g. spine_abl0.ab) pad the real bundle header with NUL
+            // bytes: 00 "UnityFS"... Skip the padding and start reading at the signature,
+            // otherwise the signature reads as empty and the file falls back to ResourceFile.
+            var padding = FindLeadingNulPadding();
+            if (padding > 0)
+            {
+                Logger.Verbose($"Skipped {padding} leading NUL byte(s) before bundle signature");
+                Position = padding;
+                return FileType.BundleFile;
+            }
+
             var signature = this.ReadStringToNull(20);
             Position = 0;
             Logger.Verbose($"Parsed signature is {signature}");
@@ -111,6 +129,76 @@ namespace AssetStudio
                         Logger.Verbose($"Parsed signature does not match any of the supported signatures, assuming resource file");
                         return FileType.ResourceFile;
                     }
+            }
+        }
+
+        /// <summary>Leading 0x00 bytes followed by a known bundle signature, or 0 when none.</summary>
+        private int FindLeadingNulPadding()
+        {
+            Position = 0;
+            var probe = ReadBytes(64);
+            Position = 0;
+            var zeros = 0;
+            while (zeros < probe.Length && probe[zeros] == 0) zeros++;
+            if (zeros == 0 || zeros >= probe.Length) return 0;
+
+            var span = probe.AsSpan(zeros);
+            foreach (var magic in bundleSignaturesMagic)
+            {
+                if (span.Length >= magic.Length && span.StartsWith(magic))
+                {
+                    return zeros;
+                }
+            }
+            return 0;
+        }
+
+        /// <summary>
+        /// True when the stream keeps another UnityFS bundle after the one starting at the
+        /// current position (NUL padding in between allowed). Such files pack several bundles
+        /// into one container and have to be walked sequentially.
+        /// </summary>
+        internal static bool HasFollowingBundle(FileReader reader)
+        {
+            var start = reader.Position;
+            try
+            {
+                var signature = reader.ReadStringToNull(20);
+                if (signature != "UnityFS") return false;
+
+                reader.ReadUInt32();                 // version
+                reader.ReadStringToNull();           // unityVersion
+                reader.ReadStringToNull();           // unityRevision
+                var size = reader.ReadInt64();
+                if (size <= 0) return false;
+
+                var end = start + size;
+                var length = reader.BaseStream.Length;
+                if (end >= length) return false;
+
+                var probeLength = (int)Math.Min(32, length - end);
+                reader.Position = end;
+                var probe = reader.ReadBytes(probeLength);
+                var zeros = 0;
+                while (zeros < probe.Length && probe[zeros] == 0) zeros++;
+                var span = probe.AsSpan(zeros);
+                foreach (var magic in bundleSignaturesMagic)
+                {
+                    if (span.Length >= magic.Length && span.StartsWith(magic))
+                    {
+                        Logger.Verbose($"Found another bundle header at offset 0x{end + zeros:X8}");
+                        return true;
+                    }
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                reader.Position = start;
             }
         }
 
@@ -247,6 +335,15 @@ namespace AssetStudio
                     }
                 }
                 catch (Exception) { }
+                reader.Position = 0;
+            }
+
+            // A single .ab container may hold several concatenated UnityFS bundles (optionally
+            // separated by NUL bytes). The block-file walker already streams through those.
+            if (reader.FileType == FileType.BundleFile && game.Type.IsNormal() && FileReader.HasFollowingBundle(reader))
+            {
+                Logger.Verbose("File holds multiple bundles, loading as block file !!");
+                reader.FileType = FileType.BlockFile;
                 reader.Position = 0;
             }
 

@@ -83,14 +83,40 @@ namespace AssetStudio
             {
                 while (Remaining > 0)
                 {
-                    Offset = AbsolutePosition;
-                    yield return AbsolutePosition;
+                    var position = AbsolutePosition;
+                    // Some containers pad each bundle header with NUL bytes. Those bytes are
+                    // not part of the bundle, and counting them as bundle content shifts every
+                    // 16-byte alignment inside UnityFS (version >= 7) by the padding length.
+                    var skipped = 0;
+                    var buffer = new byte[16];
+                    _baseStream.Position = position;
+                    var read = _baseStream.Read(buffer, 0, buffer.Length);
+                    while (skipped < Math.Min(read, 8) && buffer[skipped] == 0)
+                    {
+                        skipped++;
+                    }
+                    if (skipped > 0 && skipped < read && IsUnityFsSignature(buffer, skipped))
+                    {
+                        position += skipped;
+                    }
+
+                    Offset = position;
+                    yield return position;
                     if (Offset == AbsolutePosition)
                     {
                         break;
                     }
                 }
             }
+        }
+
+        private static bool IsUnityFsSignature(byte[] buffer, int offset)
+        {
+            // "UnityFS\0"
+            if (buffer.Length - offset < 8) return false;
+            return buffer[offset] == 0x55 && buffer[offset + 1] == 0x6E && buffer[offset + 2] == 0x69 &&
+                   buffer[offset + 3] == 0x74 && buffer[offset + 4] == 0x79 && buffer[offset + 5] == 0x46 &&
+                   buffer[offset + 6] == 0x53 && buffer[offset + 7] == 0x00;
         }
     }
 }

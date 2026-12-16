@@ -301,45 +301,17 @@ namespace AssetStudio.CLI
         {
             var fileName = FixFileName(item.Text);
             fullPath = Path.Combine(dir, $"{fileName}{extension}");
-            if (!File.Exists(fullPath))
-            {
-                Directory.CreateDirectory(dir);
-                return true;
-            }
-            if (Properties.Settings.Default.allowDuplicates)
-            {
-                for (int i = 0; ; i++)
-                {
-                    fullPath = Path.Combine(dir, $"{fileName} ({i}){extension}");
-                    if (!File.Exists(fullPath))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
+            if (File.Exists(fullPath))
+                return false;
+            Directory.CreateDirectory(dir);
+            return true;
         }
 
         private static bool TryExportFolder(string dir, AssetItem item, out string fullPath)
         {
             var fileName = FixFileName(item.Text);
             fullPath = Path.Combine(dir, fileName);
-            if (!Directory.Exists(fullPath))
-            {
-                return true;
-            }
-            if (Properties.Settings.Default.allowDuplicates)
-            {
-                for (int i = 0; ; i++)
-                {
-                    fullPath = Path.Combine(dir, $"{fileName} ({i})");
-                    if (!Directory.Exists(fullPath))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
+            return !Directory.Exists(fullPath);
         }
 
         public static bool ExportAnimationClip(AssetItem item, string exportPath)
